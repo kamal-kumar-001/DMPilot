@@ -58,16 +58,20 @@ export class ContentPublishService {
     }
     // Media URLs are handed to Meta's servers for fetching: https only, and
     // never raw IP literals (no redirect chasing or credential-carrying URLs).
-    const parsedUrl = new URL(dto.mediaUrl);
-    if (parsedUrl.protocol !== 'https:') {
-      throw new BadRequestException('mediaUrl must be an https URL');
+    const isCarousel = dto.mediaType === PublishMediaTypeDto.CAROUSEL;
+    let carouselUrls: string[] = [];
+    if (isCarousel) {
+      carouselUrls = (dto.mediaUrls ?? []).map((u) => String(u).trim());
+      if (carouselUrls.length < 2 || carouselUrls.length > 10) {
+        throw new BadRequestException('A carousel needs between 2 and 10 items in mediaUrls');
+      }
+      carouselUrls.forEach((u) => this.assertPublicHttpsUrl(u, 'mediaUrls item'));
+    } else {
+      if (!dto.mediaUrl) throw new BadRequestException('mediaUrl is required');
+      this.assertPublicHttpsUrl(dto.mediaUrl, 'mediaUrl');
     }
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(parsedUrl.hostname) || parsedUrl.hostname === 'localhost') {
-      throw new BadRequestException('mediaUrl must use a public hostname');
-    }
-    if (parsedUrl.username || parsedUrl.password) {
-      throw new BadRequestException('mediaUrl must not contain credentials');
-    }
+    // A carousel is stored as a JSON array in the existing mediaUrl column (no migration).
+    const storedMediaUrl = isCarousel ? JSON.stringify(carouselUrls) : dto.mediaUrl.trim();
 
     const account = await this.prisma.instagramAccount.findFirst({
       where: {
@@ -95,7 +99,8 @@ export class ContentPublishService {
         wouldPublish: {
           instagramAccountId: account.id,
           username: account.username,
-          mediaUrl: dto.mediaUrl.trim(),
+          mediaUrl: storedMediaUrl,
+          mediaUrls: isCarousel ? carouselUrls : undefined,
           mediaType: dto.mediaType || 'IMAGE',
           caption: dto.caption?.trim() || null,
           scheduledAt: dto.scheduledAt || null,
@@ -108,7 +113,7 @@ export class ContentPublishService {
     const requestHash = dto.clientRequestId
       ? hashIdempotentPayload({
           instagramAccountId: dto.instagramAccountId,
-          mediaUrl: dto.mediaUrl.trim(),
+          mediaUrl: storedMediaUrl,
           caption: dto.caption?.trim() || null,
           mediaType: dto.mediaType || 'IMAGE',
         })
@@ -139,7 +144,7 @@ export class ContentPublishService {
           clientRequestHash: requestHash,
           instagramAccountId: account.id,
           caption: dto.caption?.trim() || null,
-          mediaUrl: dto.mediaUrl.trim(),
+          mediaUrl: storedMediaUrl,
           mediaType: (dto.mediaType as any) || 'IMAGE',
           status: isScheduled ? 'SCHEDULED' : 'PUBLISHING',
           scheduledAt: scheduledDate,
@@ -243,6 +248,98 @@ export class ContentPublishService {
     }
   }
 
+  /** Media URLs are fetched by Meta's servers: https only, public hostname, no credentials. */
+  private assertPublicHttpsUrl(raw: string, label: string) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(raw);
+    } catch {
+      throw new BadRequestException(`${label} must be a valid URL`);
+    }
+    if (parsedUrl.protocol !== 'https:') {
+      throw new BadRequestException(`${label} must be an https URL`);
+    }
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(parsedUrl.hostname) || parsedUrl.hostname === 'localhost') {
+      throw new BadRequestException(`${label} must use a public hostname`);
+    }
+    if (parsedUrl.username || parsedUrl.password) {
+      throw new BadRequestException(`${label} must not contain credentials`);
+    }
+  }
+
+  private isVideoUrl(raw: string) {
+    try {
+      return /\.(mp4|mov|m4v)$/i.test(new URL(raw).pathname);
+    } catch {
+      return false;
+    }
+  }
+
+  private parseCarouselUrls(stored: string): string[] {
+    try {
+      const parsed = JSON.parse(stored);
+      if (Array.isArray(parsed) && parsed.every((u) => typeof u === 'string')) return parsed;
+    } catch {
+      // fall through
+    }
+    throw new Error('Carousel post has no valid item list');
+  }
+
+  /** Bounded readiness polling: Meta rejects publishing a container that is not FINISHED. */
+  private async waitForContainer(containerId: string, accessToken: string, pollIntervalMs?: number) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const statusRes = await this.http.get(
+        `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${containerId}`,
+        { params: { fields: 'status_code', access_token: accessToken } },
+      );
+      const statusCode = statusRes.data?.status_code;
+      if (statusCode === 'FINISHED') return;
+      if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
+        throw new Error(`Meta media processing failed with status ${statusCode}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs ?? 3000));
+    }
+    throw new Error('Meta media processing did not finish in time; retry the publish later');
+  }
+
+  /** Creates one carousel child container per item, then the parent CAROUSEL container. */
+  private async createCarouselContainer(
+    igUserId: string,
+    urls: string[],
+    caption: string,
+    accessToken: string,
+    pollIntervalMs?: number,
+  ): Promise<string> {
+    const childIds: string[] = [];
+    for (const url of urls) {
+      const isVideo = this.isVideoUrl(url);
+      const childRes = await this.http.post(
+        `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${igUserId}/media`,
+        {
+          access_token: accessToken,
+          is_carousel_item: true,
+          ...(isVideo ? { media_type: 'VIDEO', video_url: url } : { image_url: url }),
+        },
+      );
+      const childId = childRes.data?.id;
+      if (!childId) throw new Error('Meta did not return a valid carousel item container ID');
+      if (isVideo) await this.waitForContainer(childId, accessToken, pollIntervalMs);
+      childIds.push(childId);
+    }
+    const parentRes = await this.http.post(
+      `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${igUserId}/media`,
+      {
+        access_token: accessToken,
+        media_type: 'CAROUSEL',
+        children: childIds.join(','),
+        caption,
+      },
+    );
+    const parentId = parentRes.data?.id;
+    if (!parentId) throw new Error('Meta did not return a valid container ID');
+    return parentId;
+  }
+
   /**
    * The actual Meta Graph API flow for one tracking record: container
    * creation, reel/video readiness polling, publish, permalink resolution.
@@ -256,6 +353,23 @@ export class ContentPublishService {
   ) {
     const igUserId = account.instagramId;
     const mediaType = postRecord.mediaType || PublishMediaTypeDto.IMAGE;
+
+    if (mediaType === PublishMediaTypeDto.CAROUSEL) {
+      this.logger.log(`Creating Instagram carousel for account @${account.username}...`);
+      const carouselContainerId = await this.createCarouselContainer(
+        igUserId,
+        this.parseCarouselUrls(postRecord.mediaUrl),
+        postRecord.caption || '',
+        accessToken,
+        pollIntervalMs,
+      );
+      await this.prisma.postPublish.update({
+        where: { id: postRecord.id },
+        data: { containerId: carouselContainerId },
+      });
+      await this.waitForContainer(carouselContainerId, accessToken, pollIntervalMs);
+      return this.finishPublish(postRecord, igUserId, carouselContainerId, accessToken);
+    }
 
     // 1. Create Media Container on Meta Graph API
     let containerPayload: Record<string, any> = {
@@ -319,6 +433,16 @@ export class ContentPublishService {
       }
     }
 
+    return this.finishPublish(postRecord, igUserId, containerId, accessToken);
+  }
+
+  /** Publishes a ready container, resolves the permalink and marks the record PUBLISHED. */
+  private async finishPublish(
+    postRecord: { id: string },
+    igUserId: string,
+    containerId: string,
+    accessToken: string,
+  ) {
     // 2. Publish Media Container
     this.logger.log(`Publishing container [${containerId}] on Instagram...`);
     const publishRes = await this.http.post(

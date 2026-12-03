@@ -108,13 +108,14 @@ export class InstagramController {
   @UseGuards(JwtAuthGuard, EmailVerificationGuard)
   async connect(
     @GetUser() user: { id: string },
-    @Query('type') type?: 'instagram' | 'facebook' | 'unified' | 'unified-privileged',
+    @Query('type')
+    type?: 'instagram' | 'instagram-publish' | 'facebook' | 'unified' | 'unified-privileged',
   ) {
     // Core login routes (instagram / facebook / unified) keep the approved
     // comment/message scopes and are NOT tester-gated. Only the explicit
     // privileged escalation flow (separate Meta login configuration with
     // unreviewed scopes) requires the tester allowlist.
-    if (type === 'unified-privileged') {
+    if (type === 'unified-privileged' || type === 'instagram-publish') {
       await this.testerAccess.assertPrivilegedConnect(user.id);
     }
     const authUrl = this.instagramService.getAuthUrl(user.id, type || 'instagram');

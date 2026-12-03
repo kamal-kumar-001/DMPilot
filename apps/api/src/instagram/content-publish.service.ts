@@ -19,6 +19,17 @@ export class ContentPublishService {
   private readonly logger = new Logger(ContentPublishService.name);
   private readonly GRAPH_API_VERSION = 'v21.0';
 
+  /**
+   * Accounts connected through direct Instagram Login (no Facebook Page, so
+   * instagramPageId is null) hold an Instagram user token, which only works
+   * on graph.instagram.com. Page-linked accounts keep graph.facebook.com.
+   */
+  private graphBase(account?: { instagramPageId?: string | null }): string {
+    const host =
+      account && account.instagramPageId === null ? 'graph.instagram.com' : 'graph.facebook.com';
+    return `https://${host}/${this.GRAPH_API_VERSION}`;
+  }
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly encryptionService: EncryptionService,
@@ -286,10 +297,15 @@ export class ContentPublishService {
   }
 
   /** Bounded readiness polling: Meta rejects publishing a container that is not FINISHED. */
-  private async waitForContainer(containerId: string, accessToken: string, pollIntervalMs?: number) {
+  private async waitForContainer(
+    containerId: string,
+    accessToken: string,
+    pollIntervalMs?: number,
+    base: string = this.graphBase(),
+  ) {
     for (let attempt = 0; attempt < 10; attempt++) {
       const statusRes = await this.http.get(
-        `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${containerId}`,
+        `${base}/${containerId}`,
         { params: { fields: 'status_code', access_token: accessToken } },
       );
       const statusCode = statusRes.data?.status_code;
@@ -309,12 +325,13 @@ export class ContentPublishService {
     caption: string,
     accessToken: string,
     pollIntervalMs?: number,
+    base: string = this.graphBase(),
   ): Promise<string> {
     const childIds: string[] = [];
     for (const url of urls) {
       const isVideo = this.isVideoUrl(url);
       const childRes = await this.http.post(
-        `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${igUserId}/media`,
+        `${base}/${igUserId}/media`,
         {
           access_token: accessToken,
           is_carousel_item: true,
@@ -323,11 +340,11 @@ export class ContentPublishService {
       );
       const childId = childRes.data?.id;
       if (!childId) throw new Error('Meta did not return a valid carousel item container ID');
-      if (isVideo) await this.waitForContainer(childId, accessToken, pollIntervalMs);
+      if (isVideo) await this.waitForContainer(childId, accessToken, pollIntervalMs, base);
       childIds.push(childId);
     }
     const parentRes = await this.http.post(
-      `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${igUserId}/media`,
+      `${base}/${igUserId}/media`,
       {
         access_token: accessToken,
         media_type: 'CAROUSEL',
@@ -347,11 +364,17 @@ export class ContentPublishService {
    */
   private async publishToMeta(
     postRecord: { id: string; caption: string | null; mediaUrl: string; mediaType: string },
-    account: { id: string; instagramId: string; username: string | null },
+    account: {
+      id: string;
+      instagramId: string;
+      username: string | null;
+      instagramPageId?: string | null;
+    },
     accessToken: string,
     pollIntervalMs?: number,
   ) {
     const igUserId = account.instagramId;
+    const base = this.graphBase(account);
     const mediaType = postRecord.mediaType || PublishMediaTypeDto.IMAGE;
 
     if (mediaType === PublishMediaTypeDto.CAROUSEL) {
@@ -362,13 +385,14 @@ export class ContentPublishService {
         postRecord.caption || '',
         accessToken,
         pollIntervalMs,
+        base,
       );
       await this.prisma.postPublish.update({
         where: { id: postRecord.id },
         data: { containerId: carouselContainerId },
       });
-      await this.waitForContainer(carouselContainerId, accessToken, pollIntervalMs);
-      return this.finishPublish(postRecord, igUserId, carouselContainerId, accessToken);
+      await this.waitForContainer(carouselContainerId, accessToken, pollIntervalMs, base);
+      return this.finishPublish(postRecord, igUserId, carouselContainerId, accessToken, base);
     }
 
     // 1. Create Media Container on Meta Graph API
@@ -395,7 +419,7 @@ export class ContentPublishService {
       `Creating Instagram media container on Meta Graph API for account @${account.username}...`,
     );
     const containerRes = await this.http.post(
-      `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${igUserId}/media`,
+      `${base}/${igUserId}/media`,
       containerPayload,
     );
 
@@ -416,7 +440,7 @@ export class ContentPublishService {
       let ready = false;
       for (let attempt = 0; attempt < 10 && !ready; attempt++) {
         const statusRes = await this.http.get(
-          `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${containerId}`,
+          `${base}/${containerId}`,
           { params: { fields: 'status_code', access_token: accessToken } },
         );
         const statusCode = statusRes.data?.status_code;
@@ -433,7 +457,7 @@ export class ContentPublishService {
       }
     }
 
-    return this.finishPublish(postRecord, igUserId, containerId, accessToken);
+    return this.finishPublish(postRecord, igUserId, containerId, accessToken, base);
   }
 
   /** Publishes a ready container, resolves the permalink and marks the record PUBLISHED. */
@@ -442,11 +466,12 @@ export class ContentPublishService {
     igUserId: string,
     containerId: string,
     accessToken: string,
+    base: string = this.graphBase(),
   ) {
     // 2. Publish Media Container
     this.logger.log(`Publishing container [${containerId}] on Instagram...`);
     const publishRes = await this.http.post(
-      `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${igUserId}/media_publish`,
+      `${base}/${igUserId}/media_publish`,
       {
         creation_id: containerId,
         access_token: accessToken,
@@ -459,7 +484,7 @@ export class ContentPublishService {
     let permalink: string | null = null;
     try {
       const mediaDetails = await this.http.get(
-        `https://graph.facebook.com/${this.GRAPH_API_VERSION}/${publishedMediaId}?fields=permalink&access_token=${accessToken}`,
+        `${base}/${publishedMediaId}?fields=permalink&access_token=${accessToken}`,
       );
       permalink = mediaDetails.data?.permalink || null;
     } catch (permalinkErr: any) {

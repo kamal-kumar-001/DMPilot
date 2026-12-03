@@ -65,4 +65,15 @@ calls.length = 0;
 const img = await svc.publishMedia('u1', { instagramAccountId: 'acc1', mediaType: 'IMAGE', mediaUrl: 'https://cdn.example.com/x.jpg' }, { pollIntervalMs: 0 });
 ok(img.status === 'PUBLISHED' && calls[0].body.image_url.endsWith('x.jpg') && !calls[0].body.is_carousel_item, 'single image flow unchanged');
 
+// [5] host choice: Page-linked (or unknown) accounts use graph.facebook.com; direct Instagram Login accounts (instagramPageId null) use graph.instagram.com
+ok(calls.every((c) => c.url.startsWith('https://graph.facebook.com/')), 'page-linked/legacy account publishes on graph.facebook.com');
+account.instagramPageId = null;
+calls.length = 0;
+const ig = await svc.publishMedia('u1', { instagramAccountId: 'acc1', mediaType: 'CAROUSEL', mediaUrls: ['https://cdn.example.com/a.jpg', 'https://cdn.example.com/b.jpg'] }, { pollIntervalMs: 0 });
+ok(ig.status === 'PUBLISHED' && calls.length >= 4 && calls.every((c) => c.url.startsWith('https://graph.instagram.com/')), 'Instagram Login account (no page) publishes on graph.instagram.com');
+account.instagramPageId = 'page1';
+calls.length = 0;
+await svc.publishMedia('u1', { instagramAccountId: 'acc1', mediaType: 'IMAGE', mediaUrl: 'https://cdn.example.com/y.jpg' }, { pollIntervalMs: 0 });
+ok(calls.every((c) => c.url.startsWith('https://graph.facebook.com/')), 'account with a page id stays on graph.facebook.com');
+
 console.log(`carousel-publish: ${pass} checks passed`);

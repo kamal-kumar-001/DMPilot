@@ -31,7 +31,7 @@ export function PrivilegedConnectCard({
   const handleUnifiedConnect = async () => {
     const toastId = toast.loading('Connecting...');
     try {
-      const data = await apiRequest<{ url: string }>('/instagram/connect?type=unified-privileged');
+      const data = await apiRequest<{ url: string }>('/instagram/connect?type=instagram-publish');
       if (data?.url) {
         toast.success('Redirecting...', { id: toastId });
         window.location.href = data.url;

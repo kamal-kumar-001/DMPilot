@@ -80,7 +80,12 @@ export class InstagramService {
 
   getAuthUrl(
     userId: string,
-    authType: 'instagram' | 'facebook' | 'unified' | 'unified-privileged' = 'instagram',
+    authType:
+      | 'instagram'
+      | 'instagram-publish'
+      | 'facebook'
+      | 'unified'
+      | 'unified-privileged' = 'instagram',
   ): string {
     const metaAppId = this.configService.get('META_APP_ID');
     const instaAppId = this.configService.get('INSTAGRAM_APP_ID') || metaAppId;
@@ -143,6 +148,9 @@ export class InstagramService {
       'instagram_business_basic',
       'instagram_business_manage_messages',
       'instagram_business_manage_comments',
+      // 'instagram-publish' is the tester-gated escalation: same direct
+      // Instagram login (no Facebook Page), plus the unreviewed publish scope.
+      ...(authType === 'instagram-publish' ? ['instagram_business_content_publish'] : []),
     ].join(',');
 
     return `https://www.instagram.com/oauth/authorize?enable_fb_login=0&force_authentication=1&client_id=${instaAppId}&redirect_uri=${encodeURIComponent(

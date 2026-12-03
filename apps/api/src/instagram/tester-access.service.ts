@@ -107,12 +107,10 @@ export class TesterAccessService {
     const ownerLevel = entries.some((e) => e.instagramAccountId === null);
     return {
       privilegedFlowsEnabled: this.isEnabled(),
-      // Privileged connect is only offered when the separate escalation login
-      // configuration exists AND the user has an explicit owner-level grant.
-      privilegedConnectAvailable:
-        this.isEnabled() &&
-        Boolean(this.configService.get<string>('META_PRIVILEGED_CONFIG_ID')) &&
-        ownerLevel,
+      // Privileged connect (direct Instagram Login with the publish scope, no
+      // Facebook Page or Meta login config needed) is offered only when the
+      // flag is on AND the user has an explicit owner-level grant.
+      privilegedConnectAvailable: this.isEnabled() && ownerLevel,
       ownerLevel,
       accountIds: entries
         .map((e) => e.instagramAccountId)

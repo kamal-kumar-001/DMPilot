@@ -11,6 +11,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CampaignService } from './campaign.service';
 import { CreateCampaignDto, UpdateCampaignDto } from './dto/campaign.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -24,7 +25,17 @@ import { EmailVerificationGuard } from '../auth/guards/email-verification.guard'
 @Controller('campaigns')
 @UseGuards(JwtAuthGuard)
 export class CampaignController {
-  constructor(private readonly campaignService: CampaignService) {}
+  constructor(
+    private readonly campaignService: CampaignService,
+    private readonly configService: ConfigService,
+  ) {}
+
+  // Personal Access Tokens are draft-only unless this deployment explicitly
+  // enables privileged flows (owner-run connector/terminal campaign control).
+  private isKeyDraftOnly(apiKey?: { id: string }): boolean {
+    if (!apiKey) return false;
+    return this.configService.get<string>('PRIVILEGED_FLOWS_ENABLED') !== 'true';
+  }
 
   @Post()
   @RequiresScopes('campaigns:write')
@@ -36,7 +47,9 @@ export class CampaignController {
     @Body() createCampaignDto: CreateCampaignDto,
     @GetApiKey() apiKey?: { id: string },
   ) {
-    return this.campaignService.create(user.id, createCampaignDto, { draftOnly: !!apiKey });
+    return this.campaignService.create(user.id, createCampaignDto, {
+      draftOnly: this.isKeyDraftOnly(apiKey),
+    });
   }
 
   @Get()
@@ -87,7 +100,9 @@ export class CampaignController {
     @Param('id') id: string,
     @GetApiKey() apiKey?: { id: string },
   ) {
-    return this.campaignService.toggleStatus(user.id, id, { draftOnly: !!apiKey });
+    return this.campaignService.toggleStatus(user.id, id, {
+      draftOnly: this.isKeyDraftOnly(apiKey),
+    });
   }
 
   @Post(':id/duplicate')

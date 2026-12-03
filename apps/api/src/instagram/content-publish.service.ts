@@ -434,28 +434,9 @@ export class ContentPublishService {
       data: { containerId },
     });
 
-    // Reels/videos must reach FINISHED before publish (Meta rejects early
-    // publishes): bounded readiness polling instead of blind submission.
-    if (mediaType === PublishMediaTypeDto.REEL || mediaType === PublishMediaTypeDto.VIDEO) {
-      let ready = false;
-      for (let attempt = 0; attempt < 10 && !ready; attempt++) {
-        const statusRes = await this.http.get(
-          `${base}/${containerId}`,
-          { params: { fields: 'status_code', access_token: accessToken } },
-        );
-        const statusCode = statusRes.data?.status_code;
-        if (statusCode === 'FINISHED') {
-          ready = true;
-        } else if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
-          throw new Error(`Meta media processing failed with status ${statusCode}`);
-        } else {
-          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs ?? 3000));
-        }
-      }
-      if (!ready) {
-        throw new Error('Meta media processing did not finish in time; retry the publish later');
-      }
-    }
+    // Every container (image too: Meta answers "Media ID is not available" to an
+    // early media_publish) must reach FINISHED first: bounded readiness polling.
+    await this.waitForContainer(containerId, accessToken, pollIntervalMs, base);
 
     return this.finishPublish(postRecord, igUserId, containerId, accessToken, base);
   }

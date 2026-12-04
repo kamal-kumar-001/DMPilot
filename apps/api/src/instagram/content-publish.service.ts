@@ -606,6 +606,53 @@ export class ContentPublishService {
     };
   }
 
+  /**
+   * Edits the caption of an already published post through the Meta Graph API
+   * (POST /{ig-media-id} with the new caption) and mirrors it on the local
+   * tracking record. Tester-gated like publishing.
+   */
+  async updateCaption(userId: string, postId: string, caption: string) {
+    const post = await this.prisma.postPublish.findFirst({
+      where: { id: postId, userId },
+    });
+    if (!post) {
+      throw new NotFoundException('Post not found');
+    }
+    if (this.testerAccess) {
+      await this.testerAccess.assertPrivilegedAction(
+        userId,
+        post.instagramAccountId,
+        'content_update_caption',
+      );
+    }
+    if (post.status !== 'PUBLISHED' || !post.publishedMediaId) {
+      throw new BadRequestException('Only published posts can have their caption edited');
+    }
+    const account = await this.prisma.instagramAccount.findFirst({
+      where: { id: post.instagramAccountId, userId },
+    });
+    if (!account) {
+      throw new NotFoundException('Instagram account not found');
+    }
+    const accessToken = this.encryptionService.decrypt(account.accessToken);
+    const base = this.graphBase(account);
+    try {
+      await this.http.post(`${base}/${post.publishedMediaId}`, null, {
+        params: { caption: caption.trim(), access_token: accessToken },
+      } as any);
+    } catch (err: any) {
+      const errorMessage =
+        err?.response?.data?.error?.message || err?.message || 'Meta caption update failed';
+      this.logger.error(`Caption update failed for post [${post.id}]: ${errorMessage}`);
+      throw new BadRequestException(`Instagram caption update failed: ${errorMessage}`);
+    }
+    this.logger.log(`Caption updated for post [${post.id}] (media ${post.publishedMediaId})`);
+    return this.prisma.postPublish.update({
+      where: { id: post.id },
+      data: { caption: caption.trim() },
+    });
+  }
+
   private localUploadRoot(): string {
     return process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads');
   }

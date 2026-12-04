@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -20,7 +21,7 @@ import { RequiresScopes } from '../auth/decorators/requires-scopes.decorator';
 import { GetApiKey } from '../auth/decorators/api-key.decorator';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { ContentPublishService } from './content-publish.service';
-import { CreatePublishDto } from './dto/content-publish.dto';
+import { CreatePublishDto, UpdateCaptionDto } from './dto/content-publish.dto';
 import { GeneratePresignedUrlDto } from './dto/presigned-url.dto';
 
 @Controller('content')
@@ -101,6 +102,16 @@ export class ContentController {
       accountId,
       apiKey?.instagramAccountIds,
     );
+  }
+
+  @Patch(':id/caption')
+  @RequiresScopes('content:publish')
+  async updateCaption(
+    @GetUser() user: { id: string },
+    @Param('id') postId: string,
+    @Body() dto: UpdateCaptionDto,
+  ) {
+    return this.contentPublishService.updateCaption(user.id, postId, dto.caption);
   }
 
   @Delete(':id')

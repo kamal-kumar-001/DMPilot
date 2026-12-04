@@ -94,3 +94,9 @@ export class CreateAdCampaignDto {
   @IsString()
   mediaId?: string;
 }
+
+export class UpdateCaptionDto {
+  @IsString()
+  @IsNotEmpty({ message: 'caption is required' })
+  caption!: string;
+}

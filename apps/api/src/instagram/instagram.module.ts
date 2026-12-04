@@ -6,6 +6,7 @@ import { WebhookController } from './webhook.controller';
 import { ContentController } from './content.controller';
 import { FactoryStateController } from './factory-state.controller';
 import { FactoryFilesController } from './factory-files.controller';
+import { FactoryIgController } from './factory-ig.controller';
 import { ContentPublishService } from './content-publish.service';
 import { AdsController } from './ads.controller';
 import { AdsManagementService } from './ads-management.service';
@@ -48,7 +49,15 @@ import { ReplyDeskService } from './reply-desk.service';
       { name: QUEUE_NAMES.KEEPCUE_DM_FORWARD_ANCHOR },
     ),
   ],
-  controllers: [InstagramController, WebhookController, ContentController, AdsController, FactoryStateController, FactoryFilesController],
+  controllers: [
+    InstagramController,
+    WebhookController,
+    ContentController,
+    AdsController,
+    FactoryStateController,
+    FactoryFilesController,
+    FactoryIgController,
+  ],
   providers: [
     InstagramService,
     ContentPublishService,

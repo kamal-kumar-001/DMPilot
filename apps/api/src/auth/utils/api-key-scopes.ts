@@ -10,6 +10,7 @@ export const API_KEY_SCOPES = [
   'webhooks:manage',
   'factory:read',
   'factory:write',
+  'factory:ig-results',
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];

@@ -8,6 +8,8 @@ export const API_KEY_SCOPES = [
   'content:publish',
   'ads:write',
   'webhooks:manage',
+  'factory:read',
+  'factory:write',
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];

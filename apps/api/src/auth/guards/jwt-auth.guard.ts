@@ -139,6 +139,17 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       return true;
     }
 
+    // Public media reads: Meta's servers fetch published media URLs with no
+    // credentials. Access control is the unguessable random file name, the
+    // same model as a presigned object-storage URL.
+    const publicPath = (request.path || request.url || '').split('?')[0];
+    if (
+      request.method === 'GET' &&
+      /^\/content\/media\/uploads\/[^/]+\/[^/]+$/.test(publicPath)
+    ) {
+      return true;
+    }
+
     // Default to standard Passport JWT authentication
     return super.canActivate(context) as Promise<boolean>;
   }

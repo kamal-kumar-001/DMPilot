@@ -2,12 +2,16 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
   Param,
   Post,
+  Put,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -55,6 +59,34 @@ export class ContentController {
     return this.contentPublishService.publishMedia(user.id, dto, {
       draftOnly: this.isKeyDraftOnly(apiKey),
     });
+  }
+
+  // Local-storage fallback endpoints (used when STORAGE_ENDPOINT is unset):
+  // PUT stores the media bytes on disk, GET serves them publicly so Meta can
+  // fetch the media at publish time. See JwtAuthGuard for the public GET.
+  @Put('upload/uploads/:userId/:file')
+  @RequiresScopes('content:publish')
+  @HttpCode(HttpStatus.OK)
+  async uploadMedia(
+    @GetUser() user: { id: string },
+    @Param('userId') userId: string,
+    @Param('file') file: string,
+    @Req() req: any,
+  ) {
+    if (userId !== user.id) {
+      throw new ForbiddenException('Upload path user does not match authenticated user');
+    }
+    return this.contentPublishService.storeLocalUpload(userId, file, req);
+  }
+
+  @Get('media/uploads/:userId/:file')
+  @RequiresScopes('read')
+  async getMedia(
+    @Param('userId') userId: string,
+    @Param('file') file: string,
+    @Res() res: any,
+  ) {
+    return this.contentPublishService.streamLocalMedia(userId, file, res);
   }
 
   @Get()

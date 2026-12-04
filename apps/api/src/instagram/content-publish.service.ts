@@ -7,6 +7,8 @@ import {
   Optional,
 } from '@nestjs/common';
 import axios, { AxiosStatic } from 'axios';
+import { createReadStream, createWriteStream, promises as fsp } from 'fs';
+import * as path from 'path';
 import { Prisma } from '@prisma/client';
 import { hashIdempotentPayload } from '../common/utils/request-hash';
 import { PrismaService } from '../prisma/prisma.service';
@@ -569,12 +571,24 @@ export class ContentPublishService {
     const ext = sanitizedFilename.split('.').pop() || 'mp4';
     const uniqueKey = `uploads/${userId}/${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
 
-    const cdnBase = process.env.STORAGE_CDN_URL || 'https://cdn.dmpilot.org';
-    const publicCdnUrl = `${cdnBase}/${uniqueKey}`;
-
-    const bucket = process.env.STORAGE_BUCKET || 'dmpilot-media';
-    const endpoint = process.env.STORAGE_ENDPOINT || `https://${bucket}.s3.amazonaws.com`;
-    const uploadUrl = `${endpoint}/${uniqueKey}`;
+    let uploadUrl: string;
+    let publicCdnUrl: string;
+    if (process.env.STORAGE_ENDPOINT) {
+      const cdnBase = process.env.STORAGE_CDN_URL || 'https://cdn.dmpilot.org';
+      publicCdnUrl = `${cdnBase}/${uniqueKey}`;
+      const bucket = process.env.STORAGE_BUCKET || 'dmpilot-media';
+      uploadUrl = `${process.env.STORAGE_ENDPOINT || `https://${bucket}.s3.amazonaws.com`}/${uniqueKey}`;
+    } else {
+      // No object storage configured on this deployment: fall back to the
+      // API's own local-disk upload/media routes. PUT stores the bytes on
+      // disk; the public GET lets Meta's servers fetch the media at publish.
+      const apiBase = (process.env.API_PUBLIC_URL || 'https://api.dmpilot.org').replace(
+        /\/+$/,
+        '',
+      );
+      uploadUrl = `${apiBase}/content/upload/${uniqueKey}`;
+      publicCdnUrl = `${apiBase}/content/media/${uniqueKey}`;
+    }
 
     this.logger.log(
       `Generated direct-to-cloud presigned upload key: ${uniqueKey} for user ${userId}`,
@@ -590,5 +604,72 @@ export class ContentPublishService {
       },
       expiresInSeconds: 900,
     };
+  }
+
+  private localUploadRoot(): string {
+    return process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads');
+  }
+
+  private sanitizeUploadParts(
+    userId: string,
+    file: string,
+  ): { dir: string; filePath: string; key: string } {
+    const safeUser = String(userId).replace(/[^a-zA-Z0-9-]/g, '');
+    const safeFile = path.basename(String(file)).replace(/[^a-zA-Z0-9._-]/g, '_');
+    if (!safeUser || !safeFile || safeFile.startsWith('.')) {
+      throw new BadRequestException('Invalid upload path');
+    }
+    const dir = path.join(this.localUploadRoot(), 'uploads', safeUser);
+    return { dir, filePath: path.join(dir, safeFile), key: `uploads/${safeUser}/${safeFile}` };
+  }
+
+  /**
+   * Stores a media upload streamed straight from the request body to local
+   * disk. Used when no external object storage (STORAGE_ENDPOINT) is set.
+   */
+  async storeLocalUpload(userId: string, file: string, req: NodeJS.ReadableStream) {
+    const { dir, filePath, key } = this.sanitizeUploadParts(userId, file);
+    await fsp.mkdir(dir, { recursive: true });
+    await new Promise<void>((resolve, reject) => {
+      const out = createWriteStream(filePath);
+      out.on('error', reject);
+      out.on('finish', () => resolve());
+      (req as any).on?.('error', reject);
+      (req as any).pipe(out);
+    });
+    const stat = await fsp.stat(filePath);
+    const apiBase = (process.env.API_PUBLIC_URL || 'https://api.dmpilot.org').replace(/\/+$/, '');
+    this.logger.log(`Stored local upload ${key} (${stat.size} bytes)`);
+    return { key, size: stat.size, publicCdnUrl: `${apiBase}/content/media/${key}` };
+  }
+
+  /**
+   * Streams a locally stored media file. Public route: Meta's servers fetch
+   * the URL with no credentials, so the random component in the file name is
+   * the access control (same model as a presigned object-storage URL).
+   */
+  async streamLocalMedia(userId: string, file: string, res: any) {
+    const { filePath } = this.sanitizeUploadParts(userId, file);
+    let stat;
+    try {
+      stat = await fsp.stat(filePath);
+    } catch {
+      throw new NotFoundException('Media not found');
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    const mime =
+      ext === '.mp4'
+        ? 'video/mp4'
+        : ext === '.mov'
+          ? 'video/quicktime'
+          : ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+              ? 'image/webp'
+              : 'image/jpeg';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Length', stat.size);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    createReadStream(filePath).pipe(res);
   }
 }

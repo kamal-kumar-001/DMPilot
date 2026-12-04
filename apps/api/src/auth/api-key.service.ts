@@ -358,7 +358,9 @@ export class ApiKeyService {
         !candidate &&
         postMatch &&
         postMatch[1] !== 'publish' &&
-        postMatch[1] !== 'presigned-url'
+        postMatch[1] !== 'presigned-url' &&
+        postMatch[1] !== 'upload' &&
+        postMatch[1] !== 'media'
       ) {
         const post = await this.prisma.postPublish.findFirst({
           where: { id: postMatch[1] },

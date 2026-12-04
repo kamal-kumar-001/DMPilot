@@ -654,8 +654,11 @@ export class ContentPublishService {
           else if (m?.name && m.name in metrics) metrics[m.name] = v;
         }
         break;
-      } catch {
-        // try a smaller metric set
+      } catch (err: any) {
+        this.logger.warn(
+          `insights metric set [${set}] failed for ${post.publishedMediaId}: ` +
+            JSON.stringify(err?.response?.data?.error || err?.message),
+        );
       }
     }
     try {

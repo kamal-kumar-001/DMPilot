@@ -607,6 +607,71 @@ export class ContentPublishService {
   }
 
   /**
+   * Live engagement metrics for a published post, pulled from Meta at call
+   * time. Metric names differ across login types and API versions, so the
+   * insights call degrades to smaller metric sets, with like/comment counts
+   * from the media object as a fallback.
+   */
+  async getInsights(userId: string, postId: string) {
+    const post = await this.prisma.postPublish.findFirst({
+      where: { id: postId, userId },
+    });
+    if (!post) {
+      throw new NotFoundException('Post not found');
+    }
+    if (post.status !== 'PUBLISHED' || !post.publishedMediaId) {
+      throw new BadRequestException('Insights are only available for published posts');
+    }
+    const account = await this.prisma.instagramAccount.findFirst({
+      where: { id: post.instagramAccountId, userId },
+    });
+    if (!account) {
+      throw new NotFoundException('Instagram account not found');
+    }
+    const accessToken = this.encryptionService.decrypt(account.accessToken);
+    const base = this.graphBase(account);
+
+    const metrics: Record<string, number | null> = {
+      views: null,
+      likes: null,
+      comments: null,
+      reach: null,
+      saved: null,
+      shares: null,
+    };
+    for (const set of [
+      ['plays', 'reach', 'likes', 'comments', 'saved', 'shares'],
+      ['plays', 'reach'],
+      ['plays'],
+    ]) {
+      try {
+        const res = await this.http.get(`${base}/${post.publishedMediaId}/insights`, {
+          params: { metric: set.join(','), access_token: accessToken },
+        } as any);
+        for (const m of res.data?.data || []) {
+          const v = m?.values?.[0]?.value ?? m?.total_value?.value ?? null;
+          if (m?.name === 'plays') metrics.views = v;
+          else if (m?.name && m.name in metrics) metrics[m.name] = v;
+        }
+        break;
+      } catch {
+        // try a smaller metric set
+      }
+    }
+    try {
+      const res = await this.http.get(`${base}/${post.publishedMediaId}`, {
+        params: { fields: 'like_count,comments_count,permalink', access_token: accessToken },
+      } as any);
+      if (metrics.likes === null) metrics.likes = res.data?.like_count ?? null;
+      if (metrics.comments === null) metrics.comments = res.data?.comments_count ?? null;
+    } catch {
+      // best effort
+    }
+
+    return { id: post.id, publishedMediaId: post.publishedMediaId, permalink: post.permalink, metrics };
+  }
+
+  /**
    * Edits the caption of an already published post through the Meta Graph API
    * (POST /{ig-media-id} with the new caption) and mirrors it on the local
    * tracking record. Tester-gated like publishing.

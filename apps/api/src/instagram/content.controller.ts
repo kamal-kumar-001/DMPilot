@@ -90,6 +90,12 @@ export class ContentController {
     return this.contentPublishService.streamLocalMedia(userId, file, res);
   }
 
+  @Get(':id/insights')
+  @RequiresScopes('read')
+  async getInsights(@GetUser() user: { id: string }, @Param('id') postId: string) {
+    return this.contentPublishService.getInsights(user.id, postId);
+  }
+
   @Get()
   @RequiresScopes('read')
   async listPublished(

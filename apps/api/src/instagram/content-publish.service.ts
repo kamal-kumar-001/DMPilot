@@ -638,7 +638,7 @@ export class ContentPublishService {
     const base = this.graphBase(account);
     try {
       await this.http.post(`${base}/${post.publishedMediaId}`, null, {
-        params: { caption: caption.trim(), access_token: accessToken },
+        params: { caption: caption.trim(), comment_enabled: true, access_token: accessToken },
       } as any);
     } catch (err: any) {
       const errorMessage =

@@ -305,11 +305,13 @@ export class ContentPublishService {
     pollIntervalMs?: number,
     base: string = this.graphBase(),
   ) {
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const statusRes = await this.http.get(
-        `${base}/${containerId}`,
-        { params: { fields: 'status_code', access_token: accessToken } },
-      );
+    // Meta video processing is often slower than 30s; poll up to ~84s (28 x 3s) so
+    // reels are not failed while the container is still IN_PROGRESS.
+    const maxAttempts = pollIntervalMs === undefined ? 28 : 10;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const statusRes = await this.http.get(`${base}/${containerId}`, {
+        params: { fields: 'status_code', access_token: accessToken },
+      });
       const statusCode = statusRes.data?.status_code;
       if (statusCode === 'FINISHED') return;
       if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
@@ -332,28 +334,22 @@ export class ContentPublishService {
     const childIds: string[] = [];
     for (const url of urls) {
       const isVideo = this.isVideoUrl(url);
-      const childRes = await this.http.post(
-        `${base}/${igUserId}/media`,
-        {
-          access_token: accessToken,
-          is_carousel_item: true,
-          ...(isVideo ? { media_type: 'VIDEO', video_url: url } : { image_url: url }),
-        },
-      );
+      const childRes = await this.http.post(`${base}/${igUserId}/media`, {
+        access_token: accessToken,
+        is_carousel_item: true,
+        ...(isVideo ? { media_type: 'VIDEO', video_url: url } : { image_url: url }),
+      });
       const childId = childRes.data?.id;
       if (!childId) throw new Error('Meta did not return a valid carousel item container ID');
       if (isVideo) await this.waitForContainer(childId, accessToken, pollIntervalMs, base);
       childIds.push(childId);
     }
-    const parentRes = await this.http.post(
-      `${base}/${igUserId}/media`,
-      {
-        access_token: accessToken,
-        media_type: 'CAROUSEL',
-        children: childIds.join(','),
-        caption,
-      },
-    );
+    const parentRes = await this.http.post(`${base}/${igUserId}/media`, {
+      access_token: accessToken,
+      media_type: 'CAROUSEL',
+      children: childIds.join(','),
+      caption,
+    });
     const parentId = parentRes.data?.id;
     if (!parentId) throw new Error('Meta did not return a valid container ID');
     return parentId;
@@ -420,10 +416,7 @@ export class ContentPublishService {
     this.logger.log(
       `Creating Instagram media container on Meta Graph API for account @${account.username}...`,
     );
-    const containerRes = await this.http.post(
-      `${base}/${igUserId}/media`,
-      containerPayload,
-    );
+    const containerRes = await this.http.post(`${base}/${igUserId}/media`, containerPayload);
 
     const containerId = containerRes.data?.id;
     if (!containerId) {
@@ -453,13 +446,10 @@ export class ContentPublishService {
   ) {
     // 2. Publish Media Container
     this.logger.log(`Publishing container [${containerId}] on Instagram...`);
-    const publishRes = await this.http.post(
-      `${base}/${igUserId}/media_publish`,
-      {
-        creation_id: containerId,
-        access_token: accessToken,
-      },
-    );
+    const publishRes = await this.http.post(`${base}/${igUserId}/media_publish`, {
+      creation_id: containerId,
+      access_token: accessToken,
+    });
 
     const publishedMediaId = publishRes.data?.id;
 
@@ -582,10 +572,7 @@ export class ContentPublishService {
       // No object storage configured on this deployment: fall back to the
       // API's own local-disk upload/media routes. PUT stores the bytes on
       // disk; the public GET lets Meta's servers fetch the media at publish.
-      const apiBase = (process.env.API_PUBLIC_URL || 'https://api.dmpilot.org').replace(
-        /\/+$/,
-        '',
-      );
+      const apiBase = (process.env.API_PUBLIC_URL || 'https://api.dmpilot.org').replace(/\/+$/, '');
       uploadUrl = `${apiBase}/content/upload/${uniqueKey}`;
       publicCdnUrl = `${apiBase}/content/media/${uniqueKey}`;
     }
@@ -671,7 +658,12 @@ export class ContentPublishService {
       // best effort
     }
 
-    return { id: post.id, publishedMediaId: post.publishedMediaId, permalink: post.permalink, metrics };
+    return {
+      id: post.id,
+      publishedMediaId: post.publishedMediaId,
+      permalink: post.permalink,
+      metrics,
+    };
   }
 
   /**

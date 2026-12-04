@@ -3,7 +3,10 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { Users, TrendingUp, Eye, ImageIcon } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { useSession } from 'next-auth/react';
 import { useCreatorQuery } from '@/lib/use-creator-query';
+import { apiRequest } from '@/lib/api-client';
 import { useAccountFilter, type FilterableAccount } from '@/lib/account-filter';
 
 interface ContentPost {
@@ -11,6 +14,15 @@ interface ContentPost {
   status: string;
   publishedAt?: string | null;
   createdAt?: string | null;
+}
+
+interface PostInsights {
+  metrics?: { views?: number | null } | null;
+}
+
+interface ViewsSummary {
+  total: number;
+  counted: number;
 }
 
 function StripItem({
@@ -38,11 +50,37 @@ function StripItem({
 /**
  * Compact growth strip below the account picker on Home. Follower counts come from the
  * connected accounts and are added together (not unique people). Follower
- * change and views are not tracked yet and say so. Content links to Studio.
+ * change is not tracked yet and says so. Views sum published-post insights. Content links to Studio.
  */
 export function GrowthStrip() {
   const { accounts, loading } = useAccountFilter();
   const postsQuery = useCreatorQuery<ContentPost[]>('/content', 60_000);
+
+  const { data: session, status: sessionStatus } = useSession();
+  const viewsQuery = useQuery<ViewsSummary>({
+    queryKey: ['creator', session?.user?.id, 'growth-views'],
+    enabled: sessionStatus === 'authenticated' && Boolean(session?.user?.id),
+    staleTime: 300_000,
+    retry: false,
+    queryFn: async () => {
+      const posts = await apiRequest<ContentPost[]>('/content');
+      const published = (posts ?? []).filter((p) => p.status === 'PUBLISHED');
+      const settled = await Promise.allSettled(
+        published.map((p) => apiRequest<PostInsights>(`/content/${p.id}/insights`)),
+      );
+      let total = 0;
+      let counted = 0;
+      for (const r of settled) {
+        if (r.status !== 'fulfilled') continue;
+        const v = r.value?.metrics?.views;
+        if (typeof v === 'number') {
+          total += v;
+          counted += 1;
+        }
+      }
+      return { total, counted };
+    },
+  });
 
   const totalFollowers = accounts.reduce(
     (sum, account: FilterableAccount) => sum + (account.followersCount ?? 0),
@@ -79,7 +117,18 @@ export function GrowthStrip() {
           <span className="text-slate-400">Not tracked yet</span>
         </StripItem>
         <StripItem icon={Eye} label="Views">
-          <span className="text-slate-400">Not tracked yet</span>
+          {viewsQuery.isPending ? (
+            <span className="inline-block h-4 w-12 rounded bg-slate-100 animate-pulse" />
+          ) : viewsQuery.data && viewsQuery.data.counted > 0 ? (
+            <>
+              {viewsQuery.data.total.toLocaleString()}
+              <span className="block text-[10px] font-medium text-slate-400">
+                Across {viewsQuery.data.counted} published posts.
+              </span>
+            </>
+          ) : (
+            <span className="text-slate-400">Not tracked yet</span>
+          )}
         </StripItem>
         <StripItem icon={ImageIcon} label="Content">
           {publishedThisWeek !== null ? (

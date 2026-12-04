@@ -150,7 +150,12 @@ export class InstagramService {
       'instagram_business_manage_comments',
       // 'instagram-publish' is the tester-gated escalation: same direct
       // Instagram login (no Facebook Page), plus the unreviewed publish scope.
-      ...(authType === 'instagram-publish' ? ['instagram_business_content_publish'] : []),
+      // instagram-publish also carries insights so published-media analytics
+      // work without a second escalation. Existing connections keep their old
+      // scopes until the account is reconnected.
+      ...(authType === 'instagram-publish'
+        ? ['instagram_business_content_publish', 'instagram_business_manage_insights']
+        : []),
     ].join(',');
 
     return `https://www.instagram.com/oauth/authorize?enable_fb_login=0&force_authentication=1&client_id=${instaAppId}&redirect_uri=${encodeURIComponent(

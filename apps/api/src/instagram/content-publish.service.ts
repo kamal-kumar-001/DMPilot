@@ -640,9 +640,9 @@ export class ContentPublishService {
       shares: null,
     };
     for (const set of [
-      ['plays', 'reach', 'likes', 'comments', 'saved', 'shares'],
-      ['plays', 'reach'],
-      ['plays'],
+      ['views', 'reach', 'likes', 'comments', 'saved', 'shares'],
+      ['views', 'reach'],
+      ['views'],
     ]) {
       try {
         const res = await this.http.get(`${base}/${post.publishedMediaId}/insights`, {
@@ -650,7 +650,7 @@ export class ContentPublishService {
         } as any);
         for (const m of res.data?.data || []) {
           const v = m?.values?.[0]?.value ?? m?.total_value?.value ?? null;
-          if (m?.name === 'plays') metrics.views = v;
+          if (m?.name === 'views' || m?.name === 'plays') metrics.views = v;
           else if (m?.name && m.name in metrics) metrics[m.name] = v;
         }
         break;

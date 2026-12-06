@@ -5,6 +5,7 @@
 export const API_KEY_SCOPES = [
   'read',
   'campaigns:write',
+  'replies:write',
   'content:publish',
   'ads:write',
   'webhooks:manage',

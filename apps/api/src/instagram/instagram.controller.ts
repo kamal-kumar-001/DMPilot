@@ -229,6 +229,7 @@ export class InstagramController {
   }
 
   @Post('conversations/:recipientId/messages')
+  @RequiresScopes('replies:write')
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.CREATED)
   async sendManualMessage(
@@ -255,6 +256,7 @@ export class InstagramController {
   }
 
   @Post('reply-desk/:id/reply')
+  @RequiresScopes('replies:write')
   @UseGuards(JwtAuthGuard, FeatureGateGuard)
   @RequiresFeature('REPLY_DESK')
   @HttpCode(HttpStatus.OK)

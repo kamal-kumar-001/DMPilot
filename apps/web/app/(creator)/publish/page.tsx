@@ -22,7 +22,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { Button, Input, Label, toast } from '@dmpilot/ui';
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, getAccessToken } from '@/lib/api-client';
 import { CustomSelect } from '@/components/ui/custom-select';
 
 interface ConnectedAccount {
@@ -135,6 +135,10 @@ export default function PublishPage() {
       setUploadProgress(30);
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', presign.uploadUrl);
+      const accessToken = await getAccessToken();
+      if (accessToken) {
+        xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+      }
       if (file.type) {
         xhr.setRequestHeader('Content-Type', file.type);
       }
@@ -148,6 +152,11 @@ export default function PublishPage() {
 
       xhr.onload = () => {
         setUploading(false);
+        if (xhr.status < 200 || xhr.status >= 300) {
+          setUploadProgress(0);
+          toast.error(`Upload failed (${xhr.status}). You can paste a public URL instead.`);
+          return;
+        }
         setUploadProgress(100);
         setMediaUrl(presign.publicCdnUrl);
         toast.success('Media uploaded directly to cloud storage!');

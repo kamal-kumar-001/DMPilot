@@ -98,7 +98,8 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
 
     if (!response.ok) {
       if (response.status === 401) clearApiSession();
-      if (response.status === 403 && path !== '/billing/flags' && typeof window !== 'undefined') window.dispatchEvent(new Event('feature-access-denied'));
+      if (response.status === 403 && path !== '/billing/flags' && typeof window !== 'undefined')
+        window.dispatchEvent(new Event('feature-access-denied'));
       const rawMessage =
         result?.error?.message ||
         (Array.isArray(result?.message) ? result.message.join(', ') : result?.message) ||
@@ -148,7 +149,8 @@ export async function fetchWithAuth<T>(path: string, options?: RequestInit): Pro
 
   if (!res.ok) {
     if (res.status === 401) clearApiSession();
-    if (res.status === 403 && path !== '/billing/flags' && typeof window !== 'undefined') window.dispatchEvent(new Event('feature-access-denied'));
+    if (res.status === 403 && path !== '/billing/flags' && typeof window !== 'undefined')
+      window.dispatchEvent(new Event('feature-access-denied'));
     throw new Error(`${res.status}`);
   }
   const json = await res.json();
@@ -156,4 +158,14 @@ export async function fetchWithAuth<T>(path: string, options?: RequestInit): Pro
   return json && typeof json === 'object' && 'success' in json && 'data' in json
     ? (json.data as T)
     : (json as T);
+}
+
+/** Current session access token for raw requests (e.g. XHR uploads), or undefined. */
+export async function getAccessToken(): Promise<string | undefined> {
+  try {
+    const session = await loadBrowserSession();
+    return (session as { accessToken?: string })?.accessToken;
+  } catch {
+    return undefined;
+  }
 }

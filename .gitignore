@@ -36,3 +36,6 @@ pnpm-debug.log*
 
 # typescript
 *.tsbuildinfo
+
+# youtube upload logs and receipts
+logs/

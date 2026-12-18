@@ -449,14 +449,22 @@ async function doDelete(args) {
       `delete failed (HTTP ${del.status}): ${del.body?.error?.message || 'no message'}`,
     );
   }
-  const after = await apiJson(
-    token,
-    `${API}/videos?part=id,status&id=${encodeURIComponent(videoId)}`,
-    {},
-    'videos.list (after delete)',
-  );
-  const stillThere = (after.body?.items || []).length > 0;
-  process.stdout.write(`DELETED ${videoId} (confirmed gone: ${stillThere ? 'no' : 'yes'})\n`);
+  // YouTube applies the delete asynchronously: the video can still be listed for
+  // a few seconds after the 204. Poll before saying whether it is gone.
+  let after = null;
+  let stillThere = true;
+  for (let attempt = 0; attempt < 7; attempt += 1) {
+    if (attempt > 0) await sleep(5000);
+    after = await apiJson(
+      token,
+      `${API}/videos?part=id,status&id=${encodeURIComponent(videoId)}`,
+      {},
+      'videos.list (after delete)',
+    );
+    stillThere = (after.body?.items || []).length > 0;
+    if (!stillThere) break;
+  }
+  process.stdout.write(`DELETED ${videoId} (confirmed gone: ${stillThere ? 'no - still listed after 30s' : 'yes'})\n`);
   return {
     deleted: videoId,
     deleteHttp: del.status,
